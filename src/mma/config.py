@@ -23,7 +23,7 @@ class AppConfig(BaseModel):
 
     parallel_workers: int = 8
 
-    enable_fingerprinting: bool = True
+    enable_fingerprinting: bool = False
 
     dry_run: bool = True
 

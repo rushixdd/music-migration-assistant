@@ -1,7 +1,9 @@
+import re
 from datetime import datetime
 from pathlib import Path
 
-from mutagen import File
+from mutagen import File, MutagenError
+from mma.scanner.filename_parser import parse_filename
 
 from mma.models.song import Song
 
@@ -12,9 +14,10 @@ def _first(tag):
         return None
 
     if isinstance(tag, list):
-        return str(tag[0])
+        tag = tag[0]
 
-    return str(tag)
+    text = str(tag).strip()
+    return None if text.casefold() in {"", "unknown", "unknown artist", "unknown title", "untitled", "track"} else text
 
 
 def read_metadata(path: Path) -> Song:
@@ -33,7 +36,7 @@ def read_metadata(path: Path) -> Song:
     )
 
     if audio is None:
-        return song
+        raise MutagenError("Unrecognized audio")
 
     song.duration = getattr(audio.info, "length", None)
     song.bitrate = getattr(audio.info, "bitrate", None)
@@ -45,6 +48,19 @@ def read_metadata(path: Path) -> Song:
     song.album = _first(audio.get("album"))
     song.album_artist = _first(audio.get("albumartist"))
     song.genre = _first(audio.get("genre"))
+
+    artist, title = parse_filename(path.stem)
+    if not song.title or re.fullmatch(r"track\s*\d+", song.title, re.I):
+        song.title = title
+    if not song.artist and artist:
+        # A title-first filename with a reliable title tag is unambiguous.
+        song.artist = title if song.title.casefold() == artist.casefold() else artist
+        if song.artist.casefold() == song.title.casefold():
+            song.artist = None
+    for key, field in (("tracknumber", "track_number"), ("discnumber", "disc_number")):
+        value = (_first(audio.get(key)) or "").split("/")[0]
+        if value.isdecimal() and len(value) <= 6:
+            setattr(song, field, int(value))
 
     year = _first(audio.get("date"))
 

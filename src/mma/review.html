@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Track review | Music Migration Assistant</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#192e31;--muted:#627476;--line:#dce4e1;--green:#11695e}
+body{margin:0;color:var(--ink);background:#f5f7f5;font:14px/1.45 "Segoe UI",sans-serif}
+header,.row,.bar,form,nav,.item,.match,.source{display:flex;align-items:center;gap:12px}
+header{background:#132f32;color:white;padding:15px 4vw;justify-content:space-between}
+.logo{font-size:17px;font-weight:650;letter-spacing:-.4px}
+.wave{display:flex;align-items:center;gap:3px;height:34px}
+.wave i{width:4px;height:12px;background:#83e2bf;border-radius:4px}
+.wave i:nth-child(2){height:25px}.wave i:nth-child(3){height:17px}.wave i:nth-child(4){height:30px}
+progress{display:block;width:210px;height:6px;margin-top:5px;accent-color:#8ee3bd}
+main{max-width:1480px;margin:auto;padding:24px 4vw}
+h1,h2,h3,p{margin:0}h1{font-size:28px;letter-spacing:-1px}h2{font-size:22px;letter-spacing:-.5px;line-height:1.25}h3{font-size:17px}
+.bar{justify-content:space-between;margin-bottom:16px}
+.layout{display:grid;grid-template-columns:minmax(270px,30%) minmax(0,1fr);gap:22px}
+aside,.panel{border:1px solid var(--line);border-radius:16px;background:white;overflow:hidden}
+aside{align-self:start;position:sticky;top:14px}
+.tools{padding:15px;border-bottom:1px solid var(--line)}
+input,button,select,a{font:inherit;color:inherit}
+button,a,select{cursor:pointer;font-weight:600;border-radius:8px;border:1px solid #cedad6;background:white;padding:8px 13px;text-decoration:none;white-space:nowrap}
+button:hover,a:hover{background:#e5f5ef}button:disabled{opacity:.5;cursor:default}
+input{width:100%;min-width:0;padding:10px 12px;border:1px solid #cddad6;border-radius:9px;background:#fafcfb}
+nav{gap:4px;margin-bottom:12px;background:#edf2ef;border-radius:9px;padding:4px}
+nav button{flex:1;border:none;background:none;font-size:13px;padding:7px 4px}
+nav .on{background:white;color:var(--green);box-shadow:0 1px 4px #153c3020}
+small,.muted{color:var(--muted);font-size:13px}
+#queue{height:calc(100vh - 327px);min-height:240px;overflow:auto}
+.item{border:0;border-bottom:1px solid #edf0ef;border-radius:0;width:100%;text-align:left;padding:14px 16px;font-weight:500}
+.item.on{background:#e1f3ed;box-shadow:inset 4px 0 var(--green)}
+.grow{min-width:0;flex:1}.item b,.item small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pct{font-variant-numeric:tabular-nums;color:#936020;background:#fff2d9;padding:4px 8px;border-radius:6px;font-weight:650;font-size:12px}
+.high{background:#daf3e8;color:#116354}
+.source{padding:22px;gap:20px;background:#dceee8;border:1px solid #c5e2d8;border-radius:16px}
+.art{width:132px;aspect-ratio:1;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#ffcc88,#ef8059);overflow:hidden}
+.disc{width:88%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#151f24 2%,#f5b275 3% 12%,#e86d49 13% 22%,transparent 23%),repeating-radial-gradient(#162b30 0 2px,#304044 3px 4px);box-shadow:4px 5px 9px #472b2638}
+.label{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;font-weight:750;color:var(--green);margin-bottom:6px}
+audio{width:100%;height:36px;margin-top:12px;display:block}
+p,h2,b,small{overflow-wrap:anywhere}
+.panel{margin-top:18px}
+.panel .bar{padding:18px 20px 0}form{padding:0 20px 16px}
+.match{border-top:1px solid var(--line);padding:15px 20px;gap:15px}
+.match.chosen{background:#edf9f4}.match b{font-size:15px}
+.primary{background:var(--green);color:white;border-color:var(--green)}.primary:hover{background:#0c5349}
+#status{color:var(--green);font-weight:600}#status.error{color:#ab3622}
+#summary{font-size:13px}#empty{padding:40px;text-align:center}
+[hidden]{display:none!important}
+@media(max-width:880px){.layout{grid-template-columns:1fr}aside{position:static}#queue{height:165px;min-height:0}.art{width:86px}.match,header,.bar{flex-wrap:wrap}.match .grow{min-width:65%}.logo{font-size:15px}main{padding:14px}.source{padding:14px}.art{display:none}.panel .bar,.match,form{padding-left:12px;padding-right:12px}}
+dialog{width:min(500px,94vw);border:none;border-radius:16px;color:var(--ink);padding:22px}
+dialog::backdrop{background:#102a30a8}
+dialog progress{width:100%;height:12px;accent-color:var(--green)}
+dialog p,dialog input,dialog button,dialog progress{margin:8px 0}
+#previewList{max-height:25vh;overflow:auto;padding-left:26px}
+#tools,.bar,nav{flex-wrap:wrap}
+#status{overflow-wrap:anywhere;max-width:100%}
+#group{padding:12px;margin-bottom:12px;border:1px solid #ead3a0;border-radius:12px;background:#fff8e8}
+#group button{white-space:normal;text-align:left;margin:4px;overflow-wrap:anywhere;max-width:95%}
+#queue{height:calc(100vh - 370px)}
+@media(max-width:880px){#queue{height:165px}}
+#decisions,.match{flex-wrap:wrap}
+#decisions{margin:12px 0;gap:7px}
+#decisions button,.match button,.match a{padding:7px 10px;font-size:13px}
+.match .grow{min-width:145px}
+#video iframe{width:100%;max-width:540px;aspect-ratio:16/9;border:none;display:block;margin:10px auto}
+#video{text-align:center}
+#video:empty{display:none}
+#group small{display:block}
+#sort{max-width:55%}
+.kind{display:inline-block;padding:2px 8px;margin-right:6px;font-size:12px;font-weight:650;border-radius:6px;background:#e5e8eb;color:#48555a}
+.kind.song{color:#065749;background:#d5f4e7}
+.kind.video{color:#9c321d;background:#ffe3d8}
+#identity{background:#e3f0fc;padding:12px;border-radius:12px;margin-bottom:12px}
+#identity button{white-space:normal;margin:4px;overflow-wrap:anywhere;max-width:95%}
+#formats{margin:0 20px 12px}
+#formats[hidden]{display:none}
+#formats button{white-space:normal}
+.delta{font-size:12px;font-weight:600;color:#94571a}
+.delta.close{color:var(--green)}
+#dashboard{margin-bottom:18px;padding:15px 18px;background:white;border:1px solid var(--line);border-radius:14px}
+#metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0}
+#metrics button{text-align:left;background:#f2f7f5;border:1px solid transparent;white-space:normal}
+#metrics button:hover,#metrics .on{border-color:var(--green)}
+#metrics b{display:block;color:var(--green);font-size:21px}
+#plan{margin:12px 0;padding:14px;background:white;border:1px solid var(--line);border-radius:12px}
+#plan form{padding:8px 0}#tags button{white-space:normal;overflow-wrap:anywhere;margin:3px}
+#scope{display:block;margin:8px 0}#scope input{width:auto}
+</style></head>
+<body>
+<header><div class="row logo"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span>Music Migration Assistant</div>
+<div><div id="summary"></div><progress id="meter"></progress></div></header>
+<main>
+<div class="bar"><h1>Track review</h1><div class="row" id="tools">
+<a href="/classify">Classify tracks</a><button id="backup">Back up progress</button><button class="primary" id="edgeOpen">Edge import</button><button id="playlist">Playlist import</button></div></div>
+<section id="dashboard">
+<h3>Local migration</h3><small id="storage"></small>
+<div id="metrics"></div>
+<small>Counts are local files. Membership reflects the last playlist check. Playback and recording accuracy still need review. Deletion is disabled.</small>
+</section>
+<dialog id="edgeModal" style="width:min(680px,94vw)">
+<button id="edgeClose" style="float:right">Close</button><h2>Import assigned tracks</h2>
+<p>Use signed-in Edge on Windows. Keep the desktop unlocked and leave the new windows alone. Tracks may briefly play. Closing this panel keeps the job running.</p>
+<button id="edgePreview">Preview in Edge</button> <button hidden id="edgePause">Pause</button>
+<progress id="edgeProgress" hidden></progress>
+<p role="status" id="edgeStatus"></p>
+<div id="edgeReady" hidden>
+<table style="width:100%;text-align:left"><thead><tr><th>Destination</th><th>Present</th><th>Add</th></tr></thead><tbody id="edgeRows"></tbody></table>
+<label id="edgePermission"><input type="checkbox" style="width:auto" id="edgeCreate"> Create all marked playlists as private</label>
+<p><button class="primary" id="edgeApply"></button></p></div>
+<small id="edgeReport" style="overflow-wrap:anywhere"></small>
+</dialog>
+<dialog id="modal">
+<div class="bar"><h2>Playlist import</h2><button id="close">Close</button></div>
+<label for="name">Playlist name</label><input id="name" list="names" maxlength="100" value="My Music Collection">
+<label id="scope"><input type="checkbox" id="assignedOnly"> Only tracks assigned to this playlist</label>
+<small id="scopeHint"></small>
+<p class="muted">Use the same name to resume. Only missing videos are added. Existing entries stay in place.</p>
+<button id="preview">Preview playlist</button>
+<p id="notice" role="status"></p><ol id="previewList" hidden></ol>
+<button id="apply" hidden class="primary">Confirm import</button>
+<progress id="progress" hidden></progress><p id="job"></p>
+<a id="destination" hidden target="_blank" rel="noopener noreferrer">Open playlist &nearr;</a>
+</dialog>
+<div class="bar"><span role="status" id="status"></span>
+<div class="row"><button id="undo" hidden>Undo</button><button id="prev">Previous</button><button id="next">Next &rarr;</button></div></div>
+<div class="layout"><aside><div class="tools">
+<nav><button id="pending" class="on">To review</button><button id="saved">Selected</button><button id="all">All</button><button id="later">Set aside</button><button id="audioPeers">Audio matches</button><button id="copies">Exact files</button><button id="duplicates">Duplicates</button></nav>
+<input id="filter" type="search" placeholder="Find a title, artist or file" aria-label="Filter library">
+<div class="bar" style="margin:12px 0 0"><small id="count"></small><select id="sort" aria-label="Sort queue"><option value="title">Title A-Z</option><option value="score">Highest score</option><option value="low">Lowest score</option></select></div>
+</div><div id="queue"></div></aside>
+<section id="detail" class="grow">
+<div id="identity" hidden></div><div id="group" hidden></div><div class="source"><div class="art"><div class="disc"></div></div><div class="grow">
+<div class="label">Local recording</div><h2 id="title"></h2><p id="artist"></p><small id="file"></small>
+<audio id="player" controls preload="none"></audio></div></div>
+<section id="plan" hidden>
+<h3>Playlist destinations</h3>
+<small id="planHint"></small><div id="tags"></div>
+<form id="assign"><input required maxlength="100" list="names" id="planName" aria-label="Destination playlist" placeholder="Choose or enter a playlist name"><button>Add locally</button></form>
+<datalist id="names"></datalist>
+</section>
+<div id="decisions" class="row">
+<button id="skip">Skip</button><button id="rejectTrack">Reject track</button>
+<button id="missing">Unavailable</button><button id="restore" hidden>Return to review</button>
+<button id="restoreVideos" hidden>Restore suggestions</button>
+</div>
+<small>Space plays local audio &middot; 1-9 select &middot; S skips &middot; Arrow keys navigate &middot; U undoes</small>
+<div id="video"></div>
+<div class="panel"><div class="bar"><h3 id="heading">YouTube Music matches</h3><button id="clear" hidden>Clear selection</button></div>
+<form id="search"><input id="query" aria-label="YouTube Music query" maxlength="250" required><button>Search again</button></form>
+<form id="linkForm"><input id="linkInput" type="url" placeholder="Paste a YouTube or YouTube Music link" aria-label="YouTube link" maxlength="2048" required><button>Preview link</button></form>
+<nav id="formats" aria-label="Filter matches" hidden>
+<button id="both" class="on">All matches</button><button id="musicOnly">Music</button><button id="videoOnly">Videos</button>
+</nav><div id="results"></div></div></section>
+<div id="empty" hidden>No tracks in this view.</div>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);
+let songs=[],list=[],active,tab='pending',generation=0,busy=false,undo;
+let rejected=[],copyGroups=[];
+function mismatch(group){
+ const times=group.map(s=>s.duration).filter(Boolean);
+ return times.length>1&&Math.max(...times)-Math.min(...times)>10;
+}
+function peersFor(s){return copyGroups.find(group=>group.includes(s))||[]}
+const label=s=>s.title||s.filename;
+function node(tag,text,cls=''){
+ const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;
+}
+function message(text,error=false){$('status').textContent=text;$('status').className=error?'error':''}
+async function api(path,data){
+ const response=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});
+ const result=await response.json();
+ if(!response.ok)throw Error(result);return result;
+}
+function time(sec){return sec?Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0'):'--:--'}
+function mediaLabel(type){
+ const name=type==='song'?'Music':type==='video'?'Video':'Unknown';
+ return node('span',name,'kind '+(type||'unknown'));
+}
+function badge(score){return node('span',score==null?'--':Math.floor(score)+'%',score>=95?'pct high':'pct')}
+let plans={};
+const stages={unresolved:'Needs review',aside:'Set aside',unassigned:'No destination',waiting:'Awaiting check',confirmed:'Membership checked'};
+function stage(s){
+ if(s.review_state)return 'aside';
+ if(!s.chosen)return 'unresolved';
+ const targets=plans[s.chosen]||[];
+ if(!targets.length)return 'unassigned';
+ return targets.every(x=>x.checked)?'confirmed':'waiting';
+}
+function dashboard(){
+ $('storage').textContent=songs.length+' files / '+(songs.reduce((n,s)=>n+(s.size||0),0)/1e9).toFixed(2)+' GB scanned / 0 files approved for deletion';
+ $('metrics').replaceChildren();
+ for(const [key,title] of Object.entries(stages)){
+  const button=node('button','',tab===key?'on':'');
+  button.id='stage-'+key;
+  button.append(node('b',songs.filter(s=>stage(s)===key).length),title);
+  button.onclick=()=>{document.querySelector('.tools nav .on')?.classList.remove('on');tab=key;$('filter').value='';refresh()};
+  $('metrics').append(button);
+ }
+ const options=new Set(Object.values(plans).flat().map(d=>d.name));
+ options.add('Desi Pop \u2022 Non-Film Songs');
+ for(let decade=1950;decade<=2020;decade+=10)options.add(decade+'s Bollywood Songs ('+decade+'\u2013'+(decade+9)+')');
+ $('names').replaceChildren(...Array.from(options).sort().map(name=>{const o=node('option','');o.value=name;return o}));
+}
+function plan(s){
+ $('plan').hidden=!s.chosen;$('tags').replaceChildren();
+ if(!s.chosen)return;
+ const files=songs.filter(x=>x.chosen===s.chosen).length;
+ $('planHint').textContent='Local plan for '+files+' file(s) sharing this track. Removing a name here leaves YouTube unchanged.';
+ for(const d of plans[s.chosen]||[]){
+  const tag=node('button',d.name+(d.checked?' / checked '+new Date(d.checked).toLocaleDateString():'')+' \u00d7');
+  tag.title='Remove local assignment';tag.onclick=()=>assign(s,d.name,true);
+  $('tags').append(tag);
+ }
+}
+async function assign(s,name,remove=false){
+ if(busy||!s?.chosen)return;
+ busy=true;
+ try{
+  plans=await api('/assign',{song:s.id,video:s.chosen,name,remove});
+  const index=list.indexOf(active);renderQueue();
+  if(list.includes(active)){
+   plan(active);$('song'+active.id).classList.add('on');
+  }else openSong(list[Math.min(index,list.length-1)]);
+  message(remove?'Local assignment removed':'Destination saved locally');
+ }catch(e){message(e.message,true)}finally{busy=false}
+}
+$('assign').onsubmit=e=>{e.preventDefault();assign(active,$('planName').value)};
+function renderQueue(){
+ dashboard();
+ const selected=songs.filter(s=>s.chosen);
+ $('summary').textContent=selected.length+' of '+songs.length+' selected  /  '+new Set(selected.map(s=>s.chosen)).size+' unique tracks';
+ $('meter').max=songs.length||1;$('meter').value=selected.length;
+ const groups=new Map();
+ for(const s of selected){
+  if(!groups.has(s.chosen))groups.set(s.chosen,[]);
+  groups.get(s.chosen).push(s);
+ }
+ const duplicates=[...groups.values()].filter(g=>g.length>1).sort((a,b)=>Number(mismatch(b))-Number(mismatch(a)));
+ $('audioPeers').textContent='Audio matches ('+songs.filter(s=>s.peers.length).length+')';
+ $('later').textContent='Set aside ('+songs.filter(s=>s.review_state).length+')';
+ $('pending').textContent='To review ('+songs.filter(s=>!s.chosen&&!s.review_state).length+')';
+ $('duplicates').textContent='Duplicates ('+duplicates.length+')';
+ const term=$('filter').value.trim().toLowerCase();
+ list=songs.filter(s=>(tab==='all'||(Object.hasOwn(stages,tab)?stage(s)===tab:tab==='audioPeers'?s.peers.length:tab==='later'?s.review_state:tab==='saved'?s.chosen:!s.chosen&&!s.review_state))&&[s.title,s.artist,s.filename,s.album].join(' ').toLowerCase().includes(term));
+ const grouped=tab==='duplicates'||tab==='copies';
+ const clusters=tab==='copies'?copyGroups:duplicates;
+ if(grouped){
+  list=clusters.filter(g=>g.some(s=>[s.title,s.artist,s.filename,s.chosen].join(' ').toLowerCase().includes(term))).flat();
+ }
+ $('sort').hidden=grouped;
+ const order=grouped?'title':$('sort').value;
+ if(order!=='title')list.sort((a,b)=>(a.best-b.best)*(order==='low'?1:-1));
+ $('count').textContent=list.length+' tracks';
+ const items=list.map(s=>{
+  const b=node('button','','item'),info=node('div','','grow');b.id='song'+s.id;
+  info.append(node('b',label(s)),node('small',s.artist||'Unknown artist'));
+  if(grouped){
+   const group=tab==='copies'?peersFor(s):groups.get(s.chosen);
+   b.append(node('span',(mismatch(group)?'! ':'')+'#'+(clusters.indexOf(group)+1),'pct'));
+  }
+  b.append(info,s.review_state?node('span',s.review_state,'pct'):s.chosen?mediaLabel(s.chosen_type):badge(s.best));
+  b.onclick=()=>openSong(s);return b;
+ });
+ $('queue').replaceChildren(...items);
+}
+async function openSong(s){
+ const seq=++generation;
+ $('formats').hidden=true;
+ $('video').replaceChildren();rejected=[];$('restoreVideos').hidden=true;
+ active=s;$('detail').hidden=!s;$('empty').hidden=!!s;
+ $('prev').disabled=$('next').disabled=list.length<2;
+ $('player').pause();$('player').removeAttribute('src');$('player').load();
+ document.querySelector('.item.on')?.classList.remove('on');
+ if(!s)return;
+ plan(s);
+ try{localStorage.setItem('reviewPosition',JSON.stringify({id:s.id,tab,sort:$('sort').value}))}catch{}
+ for(const id of ['skip','rejectTrack','missing'])$(id).hidden=!!s.chosen||!!s.review_state;
+ $('restore').hidden=!s.review_state;
+ const peers=tab==='copies'?peersFor(s):s.chosen?songs.filter(x=>x.chosen===s.chosen):[];
+ $('group').hidden=peers.length<2&&!peersFor(s).length;
+ $('group').replaceChildren(node('b',peers.length+' files share this video. Select a file to compare.'));
+ if(tab==='copies'||peers.length<2)$('group').replaceChildren();
+ if(peersFor(s).length)$('group').append(node('small',peersFor(s).length+' byte-identical files. See Exact files to compare.'));
+ if(mismatch(peers))$('group').append(node('b',' Duration difference exceeds 10 seconds. Check the recording and alternatives below.'));
+ for(const peer of peers){
+  const button=node('button',peer.filename+' / '+time(peer.duration));
+  button.disabled=peer===s;button.onclick=()=>{
+   if(!list.includes(peer)){$('filter').value='';if(Object.hasOwn(stages,tab)||tab==='pending'||tab==='later'||tab==='audioPeers')$('all').click();renderQueue()}
+   openSong(peer);
+  };
+  $('group').append(button);
+ }
+ const identity=$('identity');
+ identity.replaceChildren();identity.hidden=!s.peers.length;
+ if(s.peers.length){
+  identity.append(node('b','Matching audio fingerprint'),node('p','Compare the recordings before reusing a link.'));
+  for(const peer of songs.filter(x=>s.peers.includes(x.id))){
+   const jump=node('button',peer.filename+' / '+time(peer.duration));
+   jump.onclick=()=>{$('filter').value='';$('audioPeers').click();openSong(peer)};
+   identity.append(jump);
+   if(peer.chosen&&peer.chosen!==s.chosen){
+    const preview=node('button','Preview saved link');
+    preview.onclick=()=>{
+     if(rejected.includes(peer.chosen)){message('This link was rejected for this track.',true);return}
+     $('linkInput').value='https://music.youtube.com/watch?v='+peer.chosen;
+     $('linkForm').requestSubmit();
+    };
+    identity.append(preview);
+   }
+  }
+ }
+ const current=$('song'+s.id);current.classList.add('on');
+ const queue=$('queue');
+ if(current.offsetTop<queue.offsetTop+queue.scrollTop||current.offsetTop+current.offsetHeight>queue.offsetTop+queue.scrollTop+queue.clientHeight)queue.scrollTop=current.offsetTop-queue.offsetTop;
+ $('title').textContent=label(s);$('artist').textContent=[s.artist||'Unknown artist',s.album].filter(Boolean).join(' / ');
+ $('file').textContent=s.filename+'  /  '+time(s.duration);
+ $('player').src='/audio/'+s.id;
+ $('linkInput').value='';
+ $('query').value=[s.artist,label(s)].filter(Boolean).join(' ');
+ $('clear').hidden=!s.chosen;$('results').textContent='Loading...';$('heading').textContent='YouTube Music matches';
+ try{
+  const data=await api('/matches/'+s.id);if(seq!==generation)return;
+  if(data.identity){
+   const info=data.identity;
+   const query=info.artist+' '+info.title;
+   identity.hidden=false;
+   identity.append(node('p','AcoustID / '+Math.round(info.score*100)+'% / '+query));
+   const search=node('button','Search identified track');
+   search.onclick=()=>{$('query').value=query;$('search').requestSubmit()};
+   identity.append(search);
+  }
+  rejected=data.rejected;$('restoreVideos').hidden=!rejected.length;
+  show(data.rows.sort((a,b)=>b.selected-a.selected),s)
+ }
+ catch(e){if(seq===generation)message(e.message,true)}
+}
+function show(rows,s,format='both'){
+ const available=rows.filter(r=>!rejected.includes(r.video_id));
+ const music=available.filter(r=>r.type==='song');
+ const videos=available.filter(r=>r.type==='video');
+ $('formats').hidden=!videos.length||videos.length===available.length;
+ for(const [id,name,items] of [['both','All matches',available],['musicOnly','Music',music],['videoOnly','Videos',videos]]){
+  const button=$(id);
+  button.className=id===format?'on':'';
+  button.disabled=!items.length;
+  button.textContent=name+' ('+items.length+')';
+  button.onclick=()=>show(available,s,id);
+ }
+ renderMatches(format==='both'?available:format==='musicOnly'?music:videos,s);
+}
+function renderMatches(rows,s){
+ const box=$('results');box.replaceChildren();
+ if(!rows.length)box.append(node('p','No matches. Try a different search.','match'));
+ const alternative=s.chosen&&mismatch(songs.filter(x=>x.chosen===s.chosen))
+   ?rows.find(r=>r.video_id!==s.chosen):null;
+ for(const [index,r] of rows.entries()){
+  const chosen=r.video_id===s.chosen;
+  const row=node('div','','match'+(chosen?' chosen':''));
+  const info=node('div','','grow');
+  if(r===alternative)info.append(node('div','Top alternative','label'));
+  info.append(mediaLabel(r.type),node('b',r.title),node('p',[r.artist,r.album,time(r.duration_seconds)].filter(Boolean).join(' / '),'muted'));
+  if(s.duration&&r.duration_seconds){
+   const seconds=Math.round(r.duration_seconds-s.duration);
+   const text=seconds===0?'Same duration':Math.abs(seconds)+'s '+(seconds<0?'shorter':'longer');
+   info.append(node('p',seconds?text+' than local audio':text,Math.abs(seconds)<=5?'delta close':'delta'));
+  }
+  const link=node('a','Listen \u2197');link.href='https://music.youtube.com/watch?v='+encodeURIComponent(r.video_id);
+  link.target='_blank';link.rel='noopener noreferrer';link.onclick=()=>$('player').pause();
+  const b=node('button',chosen?'Selected':'Select','primary');b.disabled=chosen;
+  if(index<9&&!chosen)b.title='Keyboard shortcut '+(index+1);
+  b.onclick=()=>choose(s,r.video_id,r);
+  const play=node('button','Play');
+  play.onclick=()=>{
+   $('player').pause();
+   const frame=node('iframe','');frame.title=r.title;
+   frame.src='https://www.youtube-nocookie.com/embed/'+encodeURIComponent(r.video_id)+'?autoplay=1';
+   frame.allow='autoplay; encrypted-media; fullscreen';
+   const close=node('button','Close player');close.onclick=()=>$('video').replaceChildren();
+   $('video').replaceChildren(frame,close,node('small',' If playback is blocked, use Listen.'));
+   $('video').scrollIntoView({block:'nearest'});
+  };
+  row.append(badge(r.confidence),info,link,b,play);
+  if(!chosen){
+   const hide=node('button','Reject video');hide.onclick=()=>rejectVideo(s,r.video_id);
+   row.append(hide);
+  }
+  box.append(row);
+ }
+}
+async function rejectVideo(s,video){
+ try{
+  await api('/reject',{song:s.id,video});
+  if(active===s)openSong(s);
+  message(video?'Video hidden. Use Restore suggestions to recover it.':'Suggestions restored.');
+ }catch(e){message(e.message,true)}
+}
+async function choose(s,video,candidate,reverse=false,state=''){
+ if(busy)return;busy=true;const previous=s.chosen,previousType=s.chosen_type,previousState=s.review_state,index=list.indexOf(s);
+ try{
+  await api('/select',{song:s.id,previous,previousState,state,video,candidate});
+  undo=reverse?null:{s,previous,previousState,previousType};$('undo').hidden=!undo;
+  s.chosen_type=candidate?.type||null;
+  s.review_state=state;s.chosen=video;if(candidate?.confidence!=null)s.best=Math.max(s.best||0,candidate.confidence);
+  message(reverse?'Change undone':video?'Selection saved':state||'Returned to review');
+  const target=active;renderQueue();
+  const advance=tab==='all'&&!reverse&&!previous&&(video||state)&&target===s;
+  openSong(advance?list[(index+1)%list.length]:target!==s&&!reverse&&list.includes(target)?target:list.includes(s)?s:list[Math.min(index,list.length-1)]);
+ }catch(e){message(e.message,true)}finally{busy=false}
+}
+$('undo').onclick=()=>choose(undo.s,undo.previous,{type:undo.previousType},true,undo.previousState);
+$('player').onplay=()=>$('video').replaceChildren();
+$('restoreVideos').onclick=()=>rejectVideo(active,null);
+for(const [id,state] of Object.entries({skip:'Skipped',rejectTrack:'Rejected',missing:'Unavailable',restore:''})){
+ $(id).onclick=()=>choose(active,null,null,false,state);
+}
+document.addEventListener('keydown',e=>{
+ if(e.repeat||e.ctrlKey||e.altKey||e.metaKey||$('modal').open||$('edgeModal').open||e.target.matches('input,select,textarea,audio'))return;
+ if(e.key==='u'&&undo){$('undo').click();return}
+ if(!active)return;
+ if(e.key===' '){
+  e.preventDefault();const player=$('player');
+  if(player.paused)player.play().catch(()=>message('Local audio unavailable',true));else player.pause();
+ }
+ if(e.key==='s'&&!$('skip').hidden)$('skip').click();
+ if(e.key==='ArrowLeft')$('prev').click();
+ if(e.key==='ArrowRight')$('next').click();
+ if(/^[1-9]$/.test(e.key))document.querySelectorAll('.match .primary')[Number(e.key)-1]?.click();
+});
+$('clear').onclick=()=>choose(active,null);
+$('prev').onclick=()=>openSong(list[(list.indexOf(active)+list.length-1)%list.length]);
+$('next').onclick=()=>openSong(list[(list.indexOf(active)+1)%list.length]);
+$('linkForm').onsubmit=$('search').onsubmit=async e=>{
+ const direct=e.currentTarget.id==='linkForm';
+ message('');
+ e.preventDefault();const seq=++generation,s=active;
+ $('heading').textContent=direct?'Looking up video...':'Searching YouTube Music...';
+ $('formats').hidden=true;$('results').replaceChildren();
+ try{
+  const rows=direct?await api('/link',{song:s.id,link:$('linkInput').value}):await api('/search',{song:s.id,query:$('query').value});
+  if(seq!==generation)return;
+  $('heading').textContent=direct?'Link preview':'Search results';
+  const reset=node('button','Original matches');reset.onclick=()=>openSong(s);
+  $('heading').append(' ',reset);show(rows,s);
+  if(direct&&$('results').querySelector('.primary:enabled'))$('results').querySelector('.primary').textContent='Use this link';
+ }catch(e){if(seq===generation){await openSong(s);if(active===s)message(e.message,true)}}
+};
+function refresh(){renderQueue();$('queue').scrollTop=0;openSong(list[0])}
+for(const id of ['pending','saved','all','duplicates','copies','later','audioPeers'])$(id).onclick=()=>{document.querySelector('.tools nav .on')?.classList.remove('on');tab=id;$(tab).className='on';refresh()};
+$('filter').oninput=refresh;$('sort').onchange=refresh;
+$('backup').onclick=async()=>{
+ $('backup').disabled=true;
+ try{message('Backup verified at '+await api('/backup',{}))}
+ catch(e){message(e.message,true)}finally{$('backup').disabled=false}
+};
+let previewToken,timer;
+function resetPreview(){
+ $('scopeHint').textContent=$('assignedOnly').checked?'Only exact name matches. An unlinked name creates a new private playlist.':'All selected tracks across the entire library, regardless of filters.';
+ previewToken=null;$('apply').hidden=true;$('previewList').hidden=true;$('notice').textContent='';
+}
+$('name').oninput=resetPreview;
+$('assignedOnly').onchange=resetPreview;
+$('close').onclick=()=>$('modal').close();
+$('playlist').onclick=()=>{
+ const targets=plans[active?.chosen]||[];
+ $('assignedOnly').checked=Object.keys(plans).length>0;
+ if(targets.length)$('name').value=targets[0].name;
+ resetPreview();$('modal').showModal();poll()
+};
+$('preview').onclick=async()=>{
+ resetPreview();$('preview').disabled=true;
+ const name=$('name').value,assignedOnly=$('assignedOnly').checked;
+ try{
+  const p=await api('/preview',{name,assignedOnly});
+  if(name!==$('name').value||assignedOnly!==$('assignedOnly').checked)return;
+  previewToken=p.token;
+  const action=p.target?'Update playlist '+p.target:'Create a private playlist';
+  $('notice').textContent=(assignedOnly?'Assigned only. ':'All selected tracks. ')+action+' with '+p.videos.length+' unique selections for "'+p.name+'".';
+  $('previewList').replaceChildren(...p.videos.map(([title,artist,type])=>{
+   const item=node('li',[artist,title].filter(Boolean).join(' - '));item.prepend(mediaLabel(type));return item;
+  }));
+  $('previewList').hidden=false;$('apply').hidden=false;
+  $('apply').textContent=p.target?'Confirm update':'Confirm creation';
+ }catch(e){$('notice').textContent=e.message}finally{$('preview').disabled=false}
+};
+$('apply').onclick=async()=>{
+ const token=previewToken;resetPreview();
+ try{await api('/import',{token});poll()}
+ catch(e){$('notice').textContent=e.message}
+};
+let edgeToken;
+$('edgeOpen').onclick=()=>{$('edgeModal').showModal();poll()};
+$('edgeClose').onclick=()=>$('edgeModal').close();
+async function edgeAction(action){
+ try{
+  await api('/edge',{action, token:edgeToken, create:$('edgeCreate').checked});
+  await poll();
+ }catch(e){$('edgeStatus').textContent=e.message}
+}
+$('edgePreview').onclick=()=>edgeAction('preview');
+$('edgePause').onclick=()=>edgeAction('pause');
+$('edgeApply').onclick=()=>edgeAction('apply');
+function showEdge(state){
+ const running=state.phase==='running', ready=state.phase==='ready';
+ $('edgeOpen').textContent=running?'Edge '+state.done+'/'+state.total:'Edge import';
+ $('edgeStatus').textContent=state.message;
+ $('edgeReport').textContent=state.report||'';
+ $('edgeProgress').hidden=$('edgePause').hidden=!running;
+ $('edgeProgress').max=state.total||1;
+ $('edgeProgress').value=state.done;
+ $('edgeReady').hidden=!ready;
+ if(!ready||edgeToken===state.token)return;
+ edgeToken=state.token;
+ $('edgeRows').replaceChildren();
+ let add=0;
+ for(const row of state.rows){
+  const tr=node('tr','');
+  const label=(row.local===row.name?'':row.local+' -> ')+row.name+(row.id?'':' (new)');
+  if(row.blocked){
+   const cell=node('td',label+' - skipped ('+row.assigned+' assigned). '+row.blocked);
+   cell.colSpan=3;
+   tr.append(cell);
+  }else tr.append(node('td',label),node('td',String(row.assigned-row.missing)),node('td',String(row.missing)));
+  $('edgeRows').append(tr);
+  add+=row.missing;
+ }
+ const create=state.rows.some(row=>!row.id);
+ $('edgePermission').hidden=!create;
+ $('edgeCreate').checked=false;
+ $('edgeCreate').onchange=()=>{$('edgeApply').disabled=state.rows.every(r=>r.blocked)||(create&&!$('edgeCreate').checked)};
+ $('edgeCreate').onchange();
+ $('edgeApply').textContent=add?'Import '+add+' tracks into YouTube Music':'Verify membership';
+}
+async function poll(){
+ clearTimeout(timer);
+ try{
+  const state=await api('/import-status');
+  $('edgePreview').disabled=state.phase==='running';
+  $('playlist').disabled=!!state.edge&&state.phase==='running';
+  if(state.edge){
+   showEdge(state);
+   if(state.phase==='running')timer=setTimeout(poll,1000);
+   else if(songs.length){plans=await api('/destinations');dashboard();if(active)plan(active)}
+   return;
+  }
+  $('edgeReady').hidden=true;
+  if(state.phase==='idle')return;
+  const running=state.phase==='running';
+  $('name').disabled=$('preview').disabled=running;
+  $('progress').hidden=false;$('progress').max=state.total;$('progress').value=state.done;
+  $('job').textContent=state.name+' / '+state.done+' of '+state.total+' processed. '+state.message;
+  $('destination').hidden=!state.target;
+  if(state.target)$('destination').href='https://music.youtube.com/playlist?list='+encodeURIComponent(state.target);
+  $('playlist').textContent=running?'Import '+state.done+'/'+state.total:'Playlist import';
+  if(running)timer=setTimeout(poll,1000);
+  else if(songs.length){plans=await api('/destinations');dashboard();if(active)plan(active)}
+ }catch(e){$('notice').textContent=e.message}
+}
+poll();
+api('/songs').then(async data=>{
+ plans=await api('/destinations');
+ songs=data.map(s=>({peers:[],...s}));
+ let last;
+ try{last=JSON.parse(localStorage.getItem('reviewPosition'))}catch{}
+ if(last&&Object.hasOwn(stages,last.tab)){$(tab).className='';tab=last.tab;$('sort').value=last.sort}
+ else if(last&&['pending','saved','all','duplicates','copies','later','audioPeers'].includes(last.tab)){
+  $(tab).className='';tab=last.tab;$(tab).className='on';$('sort').value=last.sort;
+ }
+ renderQueue();
+ const copies=api('/copies').then(data=>{
+  const byId=new Map(songs.map(s=>[s.id,s]));
+  copyGroups=data.groups.map(ids=>ids.map(id=>byId.get(id)).filter(Boolean)).filter(g=>g.length>1);
+  $('copies').textContent='Exact files ('+copyGroups.length+')';
+  if(data.failed.length)message(data.failed.length+' files could not be compared',true);
+  if(tab==='copies')refresh();
+ });
+ if(tab==='copies')await copies;
+ openSong(list.find(s=>s.id===last?.id)||list[0]);
+ await copies;
+}).catch(e=>message(e.message,true));
+</script></body></html>

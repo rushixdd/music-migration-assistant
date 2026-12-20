@@ -1,640 +1,162 @@
-from typing import Any
+import re
+from urllib.parse import parse_qs, urlsplit
 
-from mma.providers.browser import Browser
-from mma.utils.metadata_cleaner import clean_title
+from functools import lru_cache
+from pathlib import Path
+from time import sleep
+
+import requests
+from ytmusicapi import YTMusic
+
+AUTH_FILE = Path("config/headers_auth.json")
+
+
+class ServiceError(RuntimeError):
+    pass
+
+
+class RateLimit(ServiceError):
+    pass
+
+
+class Session(requests.Session):
+    def request(self, *args, **kwargs):
+        kwargs.setdefault("timeout", (5, 25))
+        headers = kwargs.get("headers")
+        if headers and "json" in kwargs:
+            # Browser exports include stale client state and a gzip declaration,
+            # but requests serializes this payload as uncompressed JSON.
+            allowed = {"authorization", "cookie", "x-goog-authuser", "origin",
+                       "x-origin", "content-type", "user-agent", "x-goog-visitor-id",
+                       "accept", "accept-encoding", "x-goog-pageid"}
+            kwargs["headers"] = {k: v for k, v in headers.items() if k.lower() in allowed}
+        response = super().request(*args, **kwargs)
+        response.raise_for_status()
+        return response
+
+
+def call(operation, *args, read=False, **kwargs):
+    # Never repeat a write whose outcome may be unknown.
+    for attempt in range(3):
+        try:
+            return operation(*args, **kwargs)
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            if status in (401, 403):
+                raise ServiceError("Access denied. Check permissions and run music authenticate.") from None
+            transient = status in (429, 500, 502, 503, 504) or isinstance(
+                exc, (requests.Timeout, requests.ConnectionError)
+            )
+            delay = 2 ** attempt
+            if status == 429:
+                header = response.headers.get("Retry-After")
+                if header:
+                    delay = int(header) if header.isdecimal() and len(header) < 5 else 60
+            if transient and read and attempt < 2 and delay <= 15:
+                sleep(delay)
+                continue
+            if status == 429:
+                raise RateLimit("YouTube rate limit reached. Wait before resuming.") from None
+            raise ServiceError(f"YouTube request failed ({status or type(exc).__name__}).") from None
+
+
+def authenticated(session, credentials=None):
+    if credentials is None:
+        if not AUTH_FILE.is_file():
+            raise ServiceError("Run music authenticate first.")
+        credentials = str(AUTH_FILE)
+    try:
+        client = call(YTMusic, credentials, requests_session=session)
+        account = call(client.get_account_info, read=True)
+    except RateLimit:
+        raise
+    except ServiceError as exc:
+        raise ServiceError(f"Could not verify YouTube Music login. {exc} "
+                           "Refresh the session with music authenticate.") from None
+    if not account or not account.get("accountName"):
+        raise ServiceError("Could not verify account. Run music authenticate.")
+    return client
+
+
+def video_id_from_link(link):
+    url = urlsplit(link.strip())
+    if url.scheme not in {"http", "https"} or url.username is not None:
+        return None
+    video = ""
+    if url.hostname == "youtu.be":
+        video = url.path.strip("/")
+    elif url.hostname in {"youtube.com", "www.youtube.com", "music.youtube.com", "m.youtube.com"}:
+        if url.path.rstrip("/") == "/watch":
+            ids = parse_qs(url.query).get("v", [])
+            if len(ids) == 1:
+                video = ids[0]
+        elif url.path.startswith(("/shorts/", "/embed/", "/live/")):
+            video = url.path.split("/", 2)[2].rstrip("/")
+    return video if re.fullmatch(r"[A-Za-z0-9_-]{11}", video) else None
+
+
+def media_type(value):
+    if value == "MUSIC_VIDEO_TYPE_ATV":
+        return "song"
+    if value in {"MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"}:
+        return "video"
+    return None
 
 
 class YoutubeMusicProvider:
-
     def __init__(self):
-        self.cache: dict[str, list[dict]] = {}
-        self.browser = Browser()
-        self.browser.start()
-        self.page = self.browser.current_page
-        self.page.goto(
-            "https://music.youtube.com",
-            wait_until="networkidle",
-        )
-        self.page.get_by_role(
-            "button",
-            name="Initiate search",
-        ).click()
+        self.session = Session()
+        self.client = call(YTMusic, requests_session=self.session)
 
     def close(self):
+        self.search.cache_clear()
+        self.session.close()
 
-        self.browser.stop()
+    def types(self, ids):
+        # ytmusicapi lacks a public batch metadata wrapper. Match by ID, never by position.
+        data = call(self.client._send_request, "music/get_queue", {"videoIds": ids}, read=True)
+        found = {}
+        for entry in data.get("queueDatas") or []:
+            item = entry.get("content", {}).get("playlistPanelVideoRenderer", {})
+            watch = item.get("navigationEndpoint", {}).get("watchEndpoint", {})
+            config = watch.get("watchEndpointMusicSupportedConfigs", {}).get("watchEndpointMusicConfig", {})
+            kind = media_type(config.get("musicVideoType"))
+            if kind and item.get("videoId") in ids:
+                found[item["videoId"]] = kind
+        return found
 
-    def search(
-        self,
-        query: str,
-        limit: int = 5,
-    ):
-
-        query = " ".join(query.split())
-
-        if query in self.cache:
-            return self.cache[query]
-
-        page = self.page
-
-        search_box = page.locator("input#input")
-
-        search_box.click()
-        search_box.press("Control+A")
-        search_box.press("Delete")
-        search_box.fill(query)
-
-        with page.expect_response(
-            lambda r: "/youtubei/v1/search" in r.url
-        ) as response_info:
-
-            page.keyboard.press("Enter")
-
+    def lookup(self, video):
+        # Only the validated ID goes to YouTube, never the supplied URL.
+        response = call(self.session.get, "https://www.youtube.com/oembed",
+                        params={"url": f"https://www.youtube.com/watch?v={video}", "format": "json"},
+                        read=True)
+        info = response.json()
+        if not info.get("title"):
+            raise ServiceError("YouTube returned no title for this video.")
         try:
+            kind = self.types([video]).get(video)
+        except ServiceError:
+            kind = None
+        return {"video_id": video, "title": info["title"], "artist": info.get("author_name"),
+                "type": kind}
 
-            response = response_info.value
-            if response.status != 200:
-                return []
-
-            data = response.json()
-
-        except Exception:
-
-            return []
-
-        results = self._parse_search_response(
-            data,
-            limit,
-        )
-
-        unique = {}
-
-        for song in results:
-
-            video_id = song.get("video_id")
-
-            if not video_id:
-                continue
-
-            if video_id in unique:
-                continue
-
-            unique[video_id] = song
-
-        results = list(unique.values())
-
-        self.cache[query] = results
-
-        return results
-
-    def _parse_search_response(
-        self,
-        data: Any,
-        limit: int,
-    ):
-
-        renderers = []
-
-        self._collect_renderers(
-            data,
-            renderers,
-        )
-
+    @lru_cache(maxsize=128)
+    def search(self, query, limit=10, videos_only=False):
         results = []
-        for renderer in renderers:
-
-            if len(results) >= limit:
+        for kind in (("videos",) if videos_only else ("songs", "videos")):
+            rows = call(self.client.search, query, filter=kind, limit=limit, read=True)
+            for row in rows:
+                if not row.get("videoId") or not row.get("title") or row.get("isAvailable") is False:
+                    continue
+                results.append({
+                    "video_id": row["videoId"],
+                    "title": row["title"],
+                    "artist": ", ".join(a["name"] for a in row.get("artists") or [] if a.get("name")),
+                    "album": (row.get("album") or {}).get("name"),
+                    "duration_seconds": row.get("duration_seconds"),
+                    "type": media_type(row.get("videoType")) or kind[:-1],
+                })
+            if any(r["type"] == "song" for r in results):
                 break
-
-            song = self._parse_renderer(renderer)
-            if not song:
-                continue
-
-            title = song["title"].lower()
-
-            BAD = (
-                "live",
-                "cover",
-                "karaoke",
-                "reaction",
-                "lyrics",
-                "lyric",
-                "slowed",
-                "reverb",
-                "remix",
-                "dj mix",
-                "podcast",
-                "novel",
-                "interview",
-                "explained",
-                "episode",
-            )
-
-            if any(word in title for word in BAD):
-                continue
-
-            results.append(song)
-
-        return results
-
-    def _collect_renderers(
-        self,
-        node,
-        renderers,
-    ):
-
-        if isinstance(node, dict):
-
-            for key, value in node.items():
-
-                if key == "musicCardShelfRenderer":
-                    renderers.append(
-                        {
-                            "__top_result__": value,
-                        }
-                    )
-                elif key == "musicResponsiveListItemRenderer" and (
-                    "playlistItemData" in value
-                    or (
-                        "navigationEndpoint" in value
-                        and "watchEndpoint" in value["navigationEndpoint"]
-                    )
-                ):
-
-                    renderers.append(value)
-
-                self._collect_renderers(
-                    value,
-                    renderers,
-                )
-
-        elif isinstance(node, list):
-
-            for item in node:
-
-                self._collect_renderers(
-                    item,
-                    renderers,
-                )
-                
-    def _parse_renderer(
-        self,
-        renderer,
-    ):
-
-        # ==========================================================
-        # Top Result (musicCardShelfRenderer)
-        # ==========================================================
-
-        if "__top_result__" in renderer:
-
-            card = renderer["__top_result__"]
-
-            title = ""
-            artist = ""
-            album = ""
-            duration = ""
-            video_id = None
-            song_type = ""
-
-            try:
-
-                title = "".join(
-                    run["text"]
-                    for run in card["title"]["runs"]
-                )
-
-            except Exception:
-                pass
-
-            try:
-
-                video_id = card["onTap"][
-                    "watchEndpoint"
-                ]["videoId"]
-
-            except Exception:
-                pass
-
-            try:
-
-                runs = card["subtitle"]["runs"]
-
-                values = []
-
-                for run in runs:
-
-                    text = run.get(
-                        "text",
-                        "",
-                    ).strip()
-
-                    if not text:
-                        continue
-
-                    if text in {
-                        "•",
-                        ",",
-                        "&",
-                        "|",
-                    }:
-                        continue
-
-                    values.append(text)
-
-                if values:
-                    song_type = values[0]
-
-                if song_type.lower() != "song":
-                    return None
-
-                if len(values) >= 3:
-
-                    duration = values[-1]
-
-                    artist = ", ".join(
-                        values[1:-1]
-                    )
-
-                elif len(values) == 2:
-
-                    artist = values[1]
-
-                if len(values) >= 3:
-
-                    duration = values[-1]
-
-                    artist = ", ".join(
-                        values[1:-1]
-                    )
-
-                elif len(values) == 2:
-
-                    artist = values[1]
-
-            except Exception:
-                pass
-
-            return {
-                "video_id": video_id,
-                "title": title.strip(),
-                "artist": artist.strip(),
-                "album": album.strip(),
-                "duration": duration.strip(),
-                "duration_seconds": self._duration_to_seconds(
-                    duration
-                ),
-                "type": song_type,
-            }
-
-        # ==========================================================
-        # Normal musicResponsiveListItemRenderer
-        # ==========================================================
-
-        title = ""
-        artist = ""
-        album = ""
-        duration = ""
-        video_id = None
-        song_type = ""
-
-        try:
-
-            title_runs = renderer["flexColumns"][0][
-                "musicResponsiveListItemFlexColumnRenderer"
-            ]["text"]["runs"]
-
-            title = "".join(
-                run["text"]
-                for run in title_runs
-            )
-
-        except Exception:
-            pass
-
-        try:
-
-            runs = renderer["flexColumns"][1][
-                "musicResponsiveListItemFlexColumnRenderer"
-            ]["text"]["runs"]
-
-            values = []
-
-            for run in runs:
-
-                text = run.get(
-                    "text",
-                    "",
-                ).strip()
-
-                if not text:
-                    continue
-
-                if text == "•":
-                    continue
-
-                values.append(text)
-
-            cleaned = []
-
-            for value in values:
-
-                lower = value.lower()
-
-                if lower in {
-                    "song",
-                    "video",
-                    "episode",
-                }:
-
-                    song_type = value
-
-                    continue
-
-                if (
-                    "plays" in lower
-                    or "views" in lower
-                    or "monthly audience" in lower
-                ):
-
-                    continue
-
-                cleaned.append(value)
-
-            artist_parts = []
-
-            for value in cleaned:
-
-                if ":" in value:
-
-                    duration = value
-
-                    continue
-
-                artist_parts.append(value)
-
-            artist = " ".join(
-                artist_parts
-            )
-
-        except Exception:
-            pass
-
-        try:
-
-            video_id = renderer[
-                "playlistItemData"
-            ]["videoId"]
-
-        except Exception:
-
-            try:
-
-                video_id = renderer[
-                    "navigationEndpoint"
-                ][
-                    "watchEndpoint"
-                ][
-                    "videoId"
-                ]
-
-            except Exception:
-                pass
-
-        return {
-            "video_id": video_id,
-            "title": title.strip(),
-            "artist": artist.strip(),
-            "album": album.strip(),
-            "duration": duration.strip(),
-            "duration_seconds": self._duration_to_seconds(
-                duration
-            ),
-            "type": song_type,
-        }
-
-    def _extract_text(
-        self,
-        column,
-    ):
-
-        try:
-
-            runs = (
-                column[
-                    "musicResponsiveListItemFlexColumnRenderer"
-                ][
-                    "text"
-                ][
-                    "runs"
-                ]
-            )
-
-            return "".join(
-                run.get(
-                    "text",
-                    "",
-                )
-                for run in runs
-            ).strip()
-
-        except Exception:
-
-            return ""
-
-    def _extract_runs(
-        self,
-        column,
-    ):
-
-        try:
-
-            runs = (
-                column[
-                    "musicResponsiveListItemFlexColumnRenderer"
-                ][
-                    "text"
-                ][
-                    "runs"
-                ]
-            )
-
-            return [
-                run.get(
-                    "text",
-                    "",
-                ).strip()
-                for run in runs
-            ]
-
-        except Exception:
-
-            return []
-
-    @staticmethod
-    def _duration_to_seconds(
-        duration: str | None,
-    ):
-
-        if not duration:
-            return None
-
-        try:
-
-            parts = [
-                int(part)
-                for part in duration.split(":")
-            ]
-
-            if len(parts) == 2:
-
-                return (
-                    parts[0] * 60
-                    + parts[1]
-                )
-
-            if len(parts) == 3:
-
-                return (
-                    parts[0] * 3600
-                    + parts[1] * 60
-                    + parts[2]
-                )
-
-        except Exception:
-
-            return None
-
-        return None
-
-    @staticmethod
-    def _clean_text(
-        value: str | None,
-    ):
-
-        if not value:
-            return ""
-
-        return " ".join(
-            value.replace("\n", " ")
-            .replace("\t", " ")
-            .split()
-        )
-
-    @staticmethod
-    def _is_song_result(
-        renderer,
-    ):
-
-        try:
-
-            runs = renderer["flexColumns"][1][
-                "musicResponsiveListItemFlexColumnRenderer"
-            ]["text"]["runs"]
-
-            text = " ".join(
-                run.get("text", "")
-                for run in runs
-            ).lower()
-
-            return "song" in text
-
-        except Exception:
-
-            return True
-
-    def search_song(
-        self,
-        artist: str,
-        title: str,
-        album: str = "",
-        limit: int = 15,
-    ):
-
-        queries = []
-
-        if artist and title and album:
-            queries.append(
-                f"{artist} {title} {album}"
-            )
-
-        if artist and title:
-            queries.append(
-                f"{artist} {title} song"
-            )
-
-            queries.append(
-                f"{artist} {title} official audio"
-            )
-
-        if title and album:
-            queries.append(
-                f"{title} {album}"
-            )
-
-        if title and artist:
-            queries.append(
-                f"{title} {artist}"
-            )
-
-        if title:
-            queries.append(title)
-
-        # Remove duplicate/empty queries
-        queries = list(
-            dict.fromkeys(
-                q.strip()
-                for q in queries
-                if q.strip()
-            )
-        )
-
-        seen = set()
-        results = []
-
-        for query in queries:
-
-            for candidate in self.search(
-                query=query,
-                limit=limit,
-            ):
-
-                video_id = candidate.get(
-                    "video_id"
-                )
-
-                if not video_id:
-                    continue
-
-                if video_id in seen:
-                    continue
-
-                seen.add(video_id)
-
-                results.append(candidate)
-
-        return results
-
-    def search_filename(
-        self,
-        filename: str,
-        limit: int = 5,
-    ):
-
-        filename = clean_title(
-            filename.rsplit(".", 1)[0]
-        )
-
-        return self.search(
-            query=filename,
-            limit=limit,
-        )
-
-    def debug_search(self, query):
-        results = self.search(query, limit=10)
-
-        from rich import print
-
-        for result in results:
-
-            print(result)
+        return results[:limit]

@@ -20,20 +20,20 @@ def stats():
     conn = sqlite3.connect(config.database_path)
 
     songs = conn.execute(
-        "SELECT COUNT(*) FROM songs"
+        "SELECT COUNT(*) FROM songs WHERE active=1"
     ).fetchone()[0]
 
     matched = conn.execute(
         """
         SELECT COUNT(DISTINCT song_id)
-        FROM youtube_matches
+        FROM youtube_matches WHERE song_id IN (SELECT id FROM songs WHERE active=1)
         """
     ).fetchone()[0]
 
     candidates = conn.execute(
         """
         SELECT COUNT(*)
-        FROM youtube_matches
+        FROM youtube_matches WHERE song_id IN (SELECT id FROM songs WHERE active=1)
         """
     ).fetchone()[0]
 

@@ -1,213 +1,71 @@
-from rich.console import Console
-from rich.progress import Progress
+from contextlib import closing
+
+import typer
 
 from mma.config import load_config
+from mma.services.fingerprint_service import identification
 from mma.database.db import get_connection
-from mma.models import song
-from mma.providers.youtube_music_provider import YoutubeMusicProvider
+from mma.providers.youtube_music_provider import RateLimit, ServiceError, YoutubeMusicProvider
 from mma.repositories.match_repository import MatchRepository
-from mma.utils.metadata_cleaner import clean_album, clean_artist, clean_title
+from mma.utils.metadata_cleaner import clean_title
 from mma.utils.similarity import sort_candidates
 
-console = Console()
+
+def search_ranked(provider, song, query):
+    results = provider.search(query)
+    ranked = sort_candidates(song, results)
+    music = [item for item in ranked if item.get("type") == "song"]
+    if music and music[0]["confidence"] < 80:
+        try:
+            videos = provider.search(query, videos_only=True)
+        except RateLimit:
+            raise
+        except ServiceError:
+            typer.echo("Video fallback unavailable. Keeping music suggestions.", err=True)
+        else:
+            ranked = sort_candidates(song, [*results, *videos])
+    tracks = [item for item in ranked if item.get("type") == "song"]
+    others = [item for item in ranked if item.get("type") != "song"]
+    return tracks[:10] + others[:3 if tracks else 10]
 
 
 class MatchService:
-
-    def __init__(self):
-
-        self.config = load_config()
-
-        self.connection = get_connection(
-            self.config.database_path
-        )
-
-        self.repository = MatchRepository(
-            self.connection
-        )
-
-        self.provider = YoutubeMusicProvider()
-
-    def run(self):
-
-        songs = self._load_songs()
-        matched = 0
-        unmatched = 0
-        skipped = 0
-
-        console.print()
-
-        console.print(
-            f"Matching {len(songs)} songs..."
-        )
-
-        console.print()
-
-        with Progress() as progress:
-
-            task = progress.add_task(
-                "Matching",
-                total=len(songs),
-            )
-
-            for song in songs:
-                progress.update(
-                    task,
-                    advance=1,
-                    description=song["filename"],
-                )
-
-                has_candidates = self.repository.has_candidates(song["id"])
-
-                if has_candidates:
-
-                    skipped += 1
-
+    def run(self, refresh=False, expand=False):
+        config = load_config()
+        matched = failed = empty = 0
+        with closing(get_connection(config.database_path)) as db, closing(YoutubeMusicProvider()) as provider:
+            repo = MatchRepository(db)
+            for song in repo.get_review_songs():
+                previous = repo.get_candidates(song["id"])
+                if previous and not (refresh or expand):
                     continue
-
-                candidates = self._search(song)
-
-                if candidates:
-
-                    self.repository.save_candidates(
-                        song["id"],
-                        candidates,
-                    )
-
-                    matched += 1
-
+                info = identification(db, song["id"])
+                if info:
+                    song.update(title=info["title"], artist=info["artist"])
+                title = clean_title(song["title"] or song["filename"])
+                artist = clean_title(song["artist"])
+                query = f"{artist} {title}".strip() or clean_title(song["filename"])
+                if not query:
+                    empty += 1
+                    continue
+                try:
+                    ranked = search_ranked(provider, song, query)
+                    if not ranked and title and title != query:
+                        ranked = search_ranked(provider, song, title)
+                except RateLimit:
+                    raise
+                except ServiceError as exc:
+                    failed += 1
+                    typer.echo(f"Song {song['id']} - {exc}", err=True)
+                    continue
+                if ranked:
+                    if expand:
+                        seen = {item["video_id"] for item in ranked}
+                        ranked.extend(item for item in previous if item["video_id"] not in seen)
+                    if repo.save_candidates(song["id"], ranked):
+                        matched += 1
                 else:
-
-                    unmatched += 1
-
-        self.provider.close()
-
-        console.rule(
-            "[bold green]Matching Complete"
-        )
-
-        console.print(
-            f"Songs       : {len(songs)}"
-        )
-
-        console.print(
-            f"Matched     : {matched}"
-        )
-
-        console.print(
-            f"Skipped     : {skipped}"
-        )
-
-        console.print(
-            f"Unmatched   : {unmatched}"
-        )
-
-    def _search(self, song):
-
-        artist = clean_artist(song.get("artist"))
-        title = clean_title(song.get("title"))
-        album = clean_album(song.get("album"))
-        filename = clean_title(song.get("filename"))
-        searches = []
-
-        if artist and title and album:
-            searches.append(
-                f"{artist} {title} {album}"
-            )
-
-        if artist and title:
-            searches.append(
-                f"{artist} {title} song"
-            )
-
-            searches.append(
-                f"{artist} {title} official audio"
-            )
-
-        if title and album:
-            searches.append(
-                f"{title} {album}"
-            )
-
-        if title:
-            searches.append(title)
-
-        if not title and filename:
-            searches.append(filename)
-
-        if filename:
-            searches.append(filename)
-
-        # Remove duplicates while preserving order
-        searches = list(
-            dict.fromkeys(
-                q.strip()
-                for q in searches
-                if q.strip()
-            )
-        )
-
-        candidates = {}
-        all_results = []
-
-        for query in searches:
-
-            try:
-
-                results = self.provider.search(
-                    query=query,
-                    limit=8,
-                )
-
-            except Exception:
-                continue
-
-            for result in results:
-
-                video_id = result.get("video_id")
-
-                if not video_id:
-                    continue
-
-                if video_id in candidates:
-                    continue
-
-                candidates[video_id] = True
-
-                all_results.append(result)
-
-        if not all_results:
-            return []
-
-        ranked = sort_candidates(
-            song,
-            all_results,
-        )
-
-        return ranked[:10]
-
-    def _load_songs(self):
-
-        cursor = self.connection.execute(
-            """
-            SELECT *
-            FROM songs
-            ORDER BY artist,title
-            """
-        )
-
-        songs = []
-
-        for row in cursor.fetchall():
-
-            song = dict(row)
-
-            song["duration_seconds"] = (
-                int(song["duration"])
-                if song["duration"]
-                else None
-            )
-
-            songs.append(song)
-
-        return songs
+                    empty += 1
+        typer.echo(f"Matched {matched}, no results {empty}, failed {failed}")
+        if failed:
+            raise typer.Exit(1)
