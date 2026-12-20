@@ -1,270 +1,88 @@
 import re
+import unicodedata
 
 from rapidfuzz import fuzz
 
-from mma.utils.metadata_cleaner import (
-    clean_album,
-    clean_artist,
-    clean_title,
+from mma.utils.metadata_cleaner import clean_title
+
+VERSIONS = re.compile(
+    r"\b(?:cover|live|remix|mix|acoustic|instrumental|karaoke|slowed|sped up|"
+    r"reverb|lofi|lo fi|reaction|interview|lyrics?|8d|edit|reprise|demo|mashup)\b"
 )
 
-NEGATIVE_WORDS = {
-    "cover": 30,
-    "karaoke": 40,
-    "instrumental": 35,
-    "lofi": 20,
-    "slowed": 20,
-    "reverb": 20,
-    "remix": 25,
-    "dj": 20,
-    "8d": 25,
-    "live": 25,
-    "lyrics": 20,
-    "lyric": 20,
-    "podcast": 100,
-    "novel": 100,
-    "reaction": 100,
-    "interview": 100,
-    "explained": 100,
-}
+
+def normalize(value):
+    text = unicodedata.normalize("NFC", clean_title(value))
+    # Keep combining marks used in non-Latin scripts.
+    return " ".join("".join(
+        c if c.isalnum() or unicodedata.category(c).startswith("M") else " "
+        for c in text
+    ).split())
 
 
-POSITIVE_WORDS = {
-    "official": 10,
-    "audio": 10,
-    "from": 5,
-    "song": 5,
-}
-
-
-TYPE_BONUS = {
-    "song": 15,
-    "album": 8,
-    "single": 8,
-    "video": 3,
-    "artist": -100,
-    "playlist": -100,
-    "episode": -100,
-}
-
-
-def normalize(text):
-
-    if not text:
-        return ""
-
-    text = text.lower()
-
-    text = re.sub(r"\([^)]*\)", " ", text)
-
-    text = re.sub(r"[^a-z0-9 ]", " ", text)
-
-    text = " ".join(text.split())
-
-    return text
+def credits(value):
+    names = (normalize(name) for name in re.split(r"[,;&]", value or ""))
+    return {"kk" if name == "k k" else name for name in names if name}
 
 
 def score(song, candidate):
+    title = normalize(song.get("title"))
+    artist = normalize(song.get("artist"))
+    other = normalize(candidate.get("title"))
+    performer = normalize(candidate.get("artist")).removesuffix(" topic")
+    if artist and performer == artist:
+        other = other.removeprefix(artist + " ") or other
 
-    title = normalize(clean_title(song.get("title")))
-    artist = normalize(clean_artist(song.get("artist")))
-    album = normalize(clean_album(song.get("album")))
+    # A catalog remaster is a reasonable fallback, but prefer the exact release.
+    remaster = r"\s+remaster(?:ed)?(?:\s+(?:19|20)\d{2})?$"
+    remastered = bool(re.search(remaster, other) and not re.search(remaster, title))
+    if remastered:
+        other = re.sub(remaster, "", other)
 
-    ctitle = normalize(clean_title(candidate.get("title")))
-    cartist = normalize(clean_artist(candidate.get("artist")))
-    calbum = normalize(clean_album(candidate.get("album")))
+    # YouTube often appends the film name to soundtrack recordings.
+    film = re.fullmatch(r'(.+?) from (.+)', other)
+    if film and film[1] == title:
+        local_album = normalize(song.get("album"))
+        if not local_album or re.sub(r" (?:19|20)\d{2}$", "", local_album) == film[2]:
+            other = title
 
-    title_similarity = max(
-        fuzz.token_set_ratio(title, ctitle),
-        fuzz.token_sort_ratio(title, ctitle),
-    )
+    title_ratio = fuzz.ratio(title, other) if title else 0
+    artist_ratio = fuzz.ratio(artist, performer) if artist else 0
+    local = credits(song.get("artist"))
+    remote = credits(candidate.get("artist"))
+    duration = song.get("duration") or song.get("duration_seconds")
+    length = candidate.get("duration_seconds")
+    delta = abs(duration - length) if duration and length else None
+    if local and local == remote:
+        artist_ratio = 100
+    elif local and local < remote and delta is not None and delta <= 3 and title == other:
+        # All local credits are present, often alongside soundtrack composers.
+        artist_ratio = 97
+    points = title_ratio * 0.62 + artist_ratio * 0.30
+    if candidate.get("type") == "song":
+        points += 4
+    if remastered:
+        points -= 3
+    album = normalize(song.get("album"))
+    if album and album == normalize(candidate.get("album")):
+        points += 2
 
-    partial_similarity = fuzz.partial_ratio(
-        title,
-        ctitle,
-    )
+    if delta is not None:
+        points += 4 if delta <= 5 else 0 if delta <= 10 else -20
 
-    artist_similarity = fuzz.token_set_ratio(
-        artist,
-        cartist,
-    )
-
-    score = 0
-
-    # -------------------------
-    # Base score
-    # -------------------------
-
-    score += title_similarity * 0.55
-    score += partial_similarity * 0.15
-    score += artist_similarity * 0.30
-
-    # -------------------------
-    # Positive words
-    # -------------------------
-
-    for word, value in POSITIVE_WORDS.items():
-
-        if word in ctitle:
-
-            score += value
-
-    # -------------------------
-    # Negative words
-    # -------------------------
-
-    for word, value in NEGATIVE_WORDS.items():
-
-        if word in ctitle:
-
-            score -= value
-
-        if word in cartist:
-
-            score -= value
-
-    # -------------------------
-    # Exact title
-    # -------------------------
-
-    if title == ctitle:
-
-        score += 10
-
-    # -------------------------
-    # Artist match
-    # -------------------------
-
-    if artist and artist == cartist:
-
-        score += 15
-
-    elif artist and artist_similarity < 40:
-
-        score -= 30
-
-    # -------------------------
-    # Album
-    # -------------------------
-
-    if album and album == calbum:
-
-        score += 10
-
-    # -------------------------
-    # Result type
-    # -------------------------
-
-    result_type = (
-        candidate.get("type", "")
-        .lower()
-    )
-
-    score += TYPE_BONUS.get(
-        result_type,
-        0,
-    )
-
-    # -------------------------
-    # Duration
-    # -------------------------
-
-    local_duration = song.get(
-        "duration_seconds"
-    )
-
-    yt_duration = candidate.get(
-        "duration_seconds"
-    )
-
-    if (
-        local_duration
-        and yt_duration
-    ):
-
-        difference = abs(
-            local_duration - yt_duration
-        )
-
-        if difference <= 2:
-
-            score += 25
-
-        elif difference <= 5:
-
-            score += 20
-
-        elif difference <= 10:
-
-            score += 15
-
-        elif difference <= 20:
-
-            score += 10
-
-        elif difference >= 60:
-
-            score -= 30
-
-    # -------------------------
-    # Confidence cap
-    # -------------------------
-
-    if artist and artist_similarity < 60:
-
-        score = min(
-            score,
-            89,
-        )
-
-    candidate["confidence"] = round(
-        max(
-            0,
-            min(
-                score,
-                100,
-            ),
-        ),
-        2,
-    )
-
-    return candidate
+    if set(VERSIONS.findall(title)) != set(VERSIONS.findall(other)):
+        points -= 40
+    if title_ratio < 94 or artist_ratio < 94 or (duration and length and delta > 10):
+        points = min(points, 79)
+    return dict(candidate, confidence=round(max(0, min(points, 100)), 2))
 
 
 def sort_candidates(song, candidates):
-
-    scored = []
-
-    seen = set()
-
+    unique = {}
     for candidate in candidates:
-
-        video_id = candidate.get(
-            "video_id"
-        )
-
-        if not video_id:
-
-            continue
-
-        if video_id in seen:
-
-            continue
-
-        seen.add(
-            video_id
-        )
-
-        scored.append(
-            score(
-                song,
-                candidate,
-            )
-        )
-
-    scored.sort(
-        key=lambda x: x["confidence"],
-        reverse=True,
-    )
-
-    return scored
+        key = candidate.get("video_id")
+        if key and candidate.get("title"):
+            ranked = score(song, candidate)
+            if key not in unique or ranked["confidence"] > unique[key]["confidence"]:
+                unique[key] = ranked
+    return sorted(unique.values(), key=lambda c: (c.get("type") != "song", -c["confidence"]))

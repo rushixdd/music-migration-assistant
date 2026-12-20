@@ -24,3 +24,6 @@ reports/
 # OS
 Thumbs.db
 .DS_Store
+.vs/
+config/*auth*.json
+config/*auth*.tmp

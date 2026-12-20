@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 from playwright.sync_api import (
@@ -42,6 +41,10 @@ class Browser:
                 },
                 args=[
                     "--start-maximized",
+                    "--disable-blink-features=AutomationControlled",
+                ],
+                ignore_default_args=[
+                    "--enable-automation",
                 ],
             )
         )
@@ -87,29 +90,42 @@ class Browser:
 
         print()
         print("=" * 80)
-        print("Login to YouTube Music.")
-        print("After login press ENTER.")
+        print("You are not logged into YouTube Music.")
+        print()
+        print("Open this folder in Google Chrome:")
+        print()
+        print(Path("data") / "chrome-profile")
+        print()
+        print("Log into YouTube Music once.")
+        print("Close Chrome.")
+        print("Run the command again.")
         print("=" * 80)
 
-        input()
-
-        self.page.goto(
-            "https://music.youtube.com",
-            wait_until="networkidle",
+        raise RuntimeError(
+            "YouTube Music login required."
         )
 
-    def goto(self, url: str):
+    def goto(
+        self,
+        url: str,
+    ):
 
         self.page.goto(
             url,
             wait_until="networkidle",
         )
 
-    def locator(self, selector: str):
+    def locator(
+        self,
+        selector: str,
+    ):
 
         return self.page.locator(selector)
 
-    def click(self, selector: str):
+    def click(
+        self,
+        selector: str,
+    ):
 
         self.page.locator(selector).click()
 
@@ -121,11 +137,17 @@ class Browser:
 
         self.page.locator(selector).fill(value)
 
-    def press(self, key: str):
+    def press(
+        self,
+        key: str,
+    ):
 
         self.page.keyboard.press(key)
 
-    def wait(self, ms: int = 1000):
+    def wait(
+        self,
+        ms: int = 1000,
+    ):
 
         self.page.wait_for_timeout(ms)
 

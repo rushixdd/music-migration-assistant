@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 
 dependencies = [
+    "requests>=2.32",
     "loguru>=0.7.3",
     "musicbrainzngs>=0.7.1",
     "mutagen>=1.48.1",
@@ -30,6 +31,9 @@ music = "mma.cli:app"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
+
+[tool.setuptools.package-data]
+mma = ["review.html", "classify.html", "providers/edge.ps1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

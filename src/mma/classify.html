@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Playlist suggestions | Music Migration Assistant</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#192e31;background:#f5f7f5;font:14px/1.45 "Segoe UI",sans-serif}
+header{background:#132f32;color:white;padding:19px 5vw;font-weight:600;font-size:16px}
+a{color:#126658}header a{color:#97e3c8;float:right;font-size:14px}
+main{max-width:1400px;margin:auto;padding:24px 4vw}
+h1{margin:0;font-size:27px}p{margin:6px 0;color:#526569}
+button,select,input{font:inherit;padding:9px 12px;color:inherit;background:white;border:1px solid #c9d8d4;border-radius:9px;max-width:100%}
+button,select{cursor:pointer}button:hover{background:#e4f4ef}button:disabled{opacity:.5;cursor:default}
+.primary{background:#11695e;color:white;border-color:#11695e}.primary:hover{background:#16473f}
+.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+#tools{position:sticky;top:0;background:#f5f7f5;padding:14px 0;z-index:1}
+#summary{font-size:16px;font-weight:600;margin:12px 0}
+#status{color:#854616;font-weight:600}
+#list{background:white;border-radius:14px;border:1px solid #dbe4e0}
+article{display:grid;grid-template-columns:auto 1.15fr 1fr 1.1fr;gap:14px;align-items:start;padding:17px;border-bottom:1px solid #e3ebe7}
+article:last-child{border:none}article>div{min-width:0;overflow-wrap:anywhere}
+input[type=checkbox]{width:18px;height:18px;accent-color:#11695e}
+small,details{display:block;color:#5f7076;margin-top:4px}summary{cursor:pointer}
+.tag{font-size:12px;font-weight:700;background:#fff1da;color:#8c590c;padding:3px 8px;border-radius:5px}
+.high,.choice{background:#e0f4ed;color:#115d50}.choice{font-size:13px;padding:5px;margin:2px;white-space:normal;text-align:left}
+form{display:flex;gap:5px;margin-top:6px}form input{min-width:0;flex:1}
+@media(max-width:780px){article{grid-template-columns:auto 1fr}article>div{grid-column:2}#tools{position:static}header a{float:none;display:block}}
+</style></head><body>
+<header>Music Migration Assistant <a href="/">Back to track review</a></header>
+<main><h1>Playlist suggestions</h1>
+<p>One row per unassigned YouTube track. Local copies share the same destinations. Existing plans are excluded.</p>
+<p id="summary">Loading...</p>
+<p id="evidence"></p>
+<div id="tools">
+<div class="row"><input id="query" type="search" placeholder="Find title, artist or album" aria-label="Search tracks">
+<select id="level" aria-label="Confidence"><option value="">All tracks</option><option>High</option><option>Review</option><option>Unclassified</option></select>
+<select id="dest" aria-label="Destination"><option value="">All destinations</option></select><span id="shown"></span></div>
+<div class="row" style="margin-top:10px">
+<button id="high" class="primary" disabled>Approve high confidence</button>
+<button id="save" disabled>Save checked</button><button id="clear">Clear checks</button>
+<span id="status" role="status"></span>
+</div>
+<small>Approval saves local plans only. No YouTube playlists or MP3s will change.</small>
+</div>
+<datalist id="names"></datalist><div id="list"></div></main>
+<script>
+const $=id=>document.getElementById(id);
+function el(tag,text,cls=''){const n=document.createElement(tag);n.textContent=text;n.className=cls;return n}
+let items=[],visible=[],busy=false;
+async function api(url,body){
+ const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ const data=await r.json();if(!r.ok)throw Error(data);return data;
+}
+const high=r=>r.level==='High'&&!r.edited&&r.names.length>0;
+function update(){
+ const ready=visible.filter(high).length,checked=items.filter(r=>r.checked).length;
+ $('high').textContent='Approve '+ready+' visible high-confidence tracks';
+ $('high').disabled=busy||!ready;
+ $('save').textContent='Save '+checked+' checked across filters';
+ $('save').disabled=busy||!checked;
+ $('shown').textContent=visible.length+' shown';
+ $('summary').textContent=items.length+' unassigned / '+items.filter(high).length+' high confidence / '+items.filter(r=>!r.names.length).length+' without suggestions';
+}
+function row(r){
+ const card=el('article',''), check=el('input','');check.type='checkbox';check.setAttribute('aria-label','Choose '+r.title);
+ check.checked=r.checked;check.disabled=!r.names.length;check.onchange=()=>{r.checked=check.checked;update()};
+ const main=el('div',''),link=el('a',r.title||r.video);
+ link.href='https://music.youtube.com/watch?v='+encodeURIComponent(r.video);link.target='_blank';link.rel='noreferrer';
+ const detail=el('details','');detail.append(el('summary',r.files.length+' local file(s)'));
+ for(const file of r.files)detail.append(el('small',file));
+ main.append(link,el('p',r.artist||'Unknown artist'),el('small',r.album||''),detail);
+ const why=el('div','');why.append(el('span',r.edited?'Edited':r.level,high(r)?'tag high':'tag'),el('p',r.reason),
+ el('small','Local year '+(r.years.join(', ')||'unknown')+' / Catalog '+(r.catalog||'unknown')));
+ if(r.sources.length)why.append(el('small','Seen in '+r.sources.join(', ')));
+ const dest=el('div','');
+ function change(){r.edited=true;r.checked=!!r.names.length;card.replaceWith(row(r));update()}
+ for(const name of r.names){
+  const tag=el('button',name+' \u00d7','choice');tag.title='Remove from suggestion';
+  tag.onclick=()=>{r.names=r.names.filter(n=>n!==name);change()};dest.append(tag);
+ }
+ const form=el('form',''),input=el('input','');input.setAttribute('list','names');input.placeholder='Add destination';input.maxLength=100;
+ input.setAttribute('aria-label','Destination for '+r.title);
+ form.append(input,el('button','Add'));
+ form.onsubmit=e=>{e.preventDefault();const n=input.value.trim();if(n&&!r.names.includes(n)&&!/[<>]/.test(n)){r.names.push(n);change()}};
+ dest.append(form);card.append(check,main,why,dest);return card;
+}
+function render(){
+ const q=$('query').value.trim().toLowerCase(),level=$('level').value,dest=$('dest').value;
+ visible=items.filter(r=>(!level||(level==='Unclassified'?!r.names.length:r.level===level))&&
+ (!dest||r.names.includes(dest))&&[r.title,r.artist,r.album,...r.files].join(' ').toLowerCase().includes(q));
+ $('list').replaceChildren(...visible.map(row));update();
+}
+async function save(rows){
+ if(busy||!rows.length)return;
+ busy=true;update();$('list').inert=true;$('status').textContent='Backing up and saving...';
+ const choices=Object.fromEntries(rows.map(r=>[r.video,{names:r.names,original:r.picks,level:r.level}]));
+ try{
+  const result=await api('/approve',{choices});
+  items=items.filter(r=>!Object.hasOwn(choices,r.video));
+  $('status').textContent=result.saved+' local plans saved.';
+ }catch(e){$('status').textContent=e.message}
+ finally{busy=false;$('list').inert=false;render()}
+}
+$('query').oninput=render;$('level').onchange=render;$('dest').onchange=render;
+$('high').onclick=()=>save(visible.filter(high));$('save').onclick=()=>save(items.filter(r=>r.checked));
+$('clear').onclick=()=>{for(const r of items)r.checked=false;render()};
+api('/suggestions').then(data=>{
+ items=data.items.map(r=>({...r,names:[...r.picks],checked:false}));
+ $('evidence').textContent='Based on local tags, catalog metadata and '+data.samples+' playlist samples. High confidence is a rule-based estimate. Check release years for reissues.';
+ for(const name of data.names){$('names').append(new Option(name,name));$('dest').append(new Option(name,name))}
+ render()
+}).catch(e=>{$('summary').textContent=e.message});
+</script></body></html>

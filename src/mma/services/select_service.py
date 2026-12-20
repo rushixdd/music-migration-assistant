@@ -11,6 +11,7 @@ class SelectService:
 
         config = load_config()
 
+        self.threshold = config.minimum_match_confidence
         connection = get_connection(
             config.database_path,
         )
@@ -24,9 +25,10 @@ class SelectService:
     def run(self):
 
         selected, review = self.repository.auto_select(
-            threshold=85,
+            threshold=self.threshold,
         )
 
+        self.repository.connection.close()
         self.console.print()
 
         self.console.print(

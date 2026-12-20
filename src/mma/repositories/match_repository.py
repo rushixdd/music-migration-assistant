@@ -7,25 +7,22 @@ class MatchRepository:
 
         self.connection = connection
 
-    def delete_by_song(self, song_id: int):
-
-        self.connection.execute(
-            """
-            DELETE FROM youtube_matches
-            WHERE song_id = ?
-            """,
-            (song_id,),
-        )
-
-        self.connection.commit()
-
     def save_candidates(
         self,
         song_id: int,
         candidates: list[dict],
     ):
 
-        self.delete_by_song(song_id)
+        # A reviewer may have saved a decision while the search was in flight.
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN IMMEDIATE")
+        if not self.connection.execute("""
+            SELECT 1 FROM songs WHERE id=? AND active=1 AND review_state=''
+            AND NOT EXISTS (SELECT 1 FROM youtube_matches WHERE song_id=? AND selected=1)
+        """, (song_id, song_id)).fetchone():
+            self.connection.commit()
+            return False
+        self.connection.execute("DELETE FROM youtube_matches WHERE song_id=?", (song_id,))
 
         cursor = self.connection.cursor()
 
@@ -47,11 +44,12 @@ class MatchRepository:
                     album,
                     duration_seconds,
                     confidence,
+                    type,
                     selected
                 )
                 VALUES
                 (
-                    ?, ?, ?, ?, ?, ?, ?, 0
+                    ?, ?, ?, ?, ?, ?, ?, ?, 0
                 )
                 """,
                 (
@@ -62,10 +60,12 @@ class MatchRepository:
                     candidate.get("album"),
                     candidate.get("duration_seconds"),
                     candidate.get("confidence", 0),
+                    candidate.get("type"),
                 ),
             )
 
         self.connection.commit()
+        return True
 
     def get_candidates(self, song_id: int):
 
@@ -73,8 +73,8 @@ class MatchRepository:
             """
             SELECT *
             FROM youtube_matches
-            WHERE song_id = ?
-            ORDER BY confidence DESC
+            WHERE song_id = ? AND NOT EXISTS (SELECT 1 FROM rejected_matches r WHERE r.song_id=youtube_matches.song_id AND r.video_id=youtube_matches.video_id)
+            ORDER BY CASE WHEN type='song' THEN 0 ELSE 1 END, confidence DESC, id
             """,
             (song_id,),
         )
@@ -84,39 +84,10 @@ class MatchRepository:
             for row in cursor.fetchall()
         ]
 
-    def has_candidates(self, song_id: int):
-
-        cursor = self.connection.execute(
-            """
-            SELECT COUNT(*)
-            FROM youtube_matches
-            WHERE song_id = ?
-            """,
-            (song_id,),
-        )
-
-        return cursor.fetchone()[0] > 0
-
-    def get_unmatched_song_ids(self):
-
-        cursor = self.connection.execute(
-            """
-            SELECT id
-            FROM songs
-            WHERE id NOT IN
-            (
-                SELECT DISTINCT song_id
-                FROM youtube_matches
-            )
-            """
-        )
-
-        return [row[0] for row in cursor.fetchall()]
-
     def select_candidate(
         self,
         song_id: int,
-        video_id: str,
+        video_id: str | None,
     ):
 
         self.connection.execute(
@@ -143,111 +114,23 @@ class MatchRepository:
 
         self.connection.commit()
 
-    def get_selected(self):
-
-        cursor = self.connection.execute(
-            """
-            SELECT *
-            FROM youtube_matches
-            WHERE selected = 1
-            """
-        )
-
-        return cursor.fetchall()
-
-    def auto_select(
-        self,
-        threshold: float = 80,
-    ):
-
-        cursor = self.connection.cursor()
-
-        song_ids = cursor.execute(
-            """
-            SELECT DISTINCT song_id
-            FROM youtube_matches
-            """
-        ).fetchall()
-
+    def auto_select(self, threshold=95):
         selected = 0
-
-        review = 0
-
-        for row in song_ids:
-
-            song_id = row[0]
-
-            candidates = cursor.execute(
-                """
-                SELECT id, confidence
-                FROM youtube_matches
-                WHERE song_id=?
-                ORDER BY confidence DESC
-                """,
-                (song_id,),
-            ).fetchall()
-
-            if not candidates:
-                continue
-
-            best = candidates[0]
-
-            cursor.execute(
-                """
-                UPDATE youtube_matches
-                SET selected=0
-                WHERE song_id=?
-                """,
-                (song_id,),
-            )
-
-            if best["confidence"] >= threshold:
-
-                cursor.execute(
-                    """
-                    UPDATE youtube_matches
-                    SET selected=1
-                    WHERE id=?
-                    """,
-                    (best["id"],),
-                )
-
+        songs = self.get_review_songs()
+        with self.connection:
+            for song in songs:
+                rows = self.get_candidates(song["id"])
+                if not rows or rows[0]["type"] != "song" or rows[0]["confidence"] < max(80, threshold):
+                    continue
+                if len(rows) > 1 and rows[1]["type"] == "song" and rows[0]["confidence"] - rows[1]["confidence"] < 3:
+                    continue
+                self.connection.execute("UPDATE youtube_matches SET selected=1 WHERE id=?", (rows[0]["id"],))
                 selected += 1
+        return selected, len(songs) - selected
 
-            else:
-
-                review += 1
-
-        self.connection.commit()
-
-        return selected, review
-    
-    def get_review_songs(
-        self,
-        threshold: float = 85,
-    ):
-
-        cursor = self.connection.execute(
-            """
-            SELECT
-                s.*
-            FROM songs s
-            JOIN
-            (
-                SELECT
-                    song_id,
-                    MAX(confidence) AS best
-                FROM youtube_matches
-                GROUP BY song_id
-            ) m
-            ON s.id = m.song_id
-            WHERE m.best < ?
-            ORDER BY s.artist, s.title
-            """,
-            (threshold,),
-        )
-
-        return [
-            dict(row)
-            for row in cursor.fetchall()
-        ]
+    def get_review_songs(self):
+        return [dict(row) for row in self.connection.execute("""
+            SELECT * FROM songs s WHERE active=1 AND review_state='' AND NOT EXISTS (
+                SELECT 1 FROM youtube_matches m WHERE m.song_id=s.id AND selected=1
+            ) ORDER BY artist,title
+        """)]
